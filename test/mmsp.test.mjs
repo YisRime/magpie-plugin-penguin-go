@@ -52,6 +52,48 @@ test("toMmspRequest 提取 system_prompt、合并相邻 user/tool_result 并映�
   assert.equal(mmsp.messages[2].content_items[0].tool_call_id, "call_1")
 })
 
+test("toMmspRequest 对思考模型或启用 thinking_level 的小 max_tokens 施加 1024 下限以避免上游 502", () => {
+  // gemini-4-hydrogen 探针/小 max_tokens 自动抬升至 1024
+  const probe = toMmspRequest({
+    model: "gemini-4-hydrogen",
+    max_tokens: 16,
+    messages: [{ role: "user", content: "Say ok" }],
+  })
+  assert.equal(probe.config.max_tokens, 1024)
+
+  // max_completion_tokens 同样受保护，且大于 1024 的值原样保留
+  const large = toMmspRequest({
+    model: "gemini-4-hydrogen",
+    max_completion_tokens: 4096,
+    messages: [{ role: "user", content: "Say ok" }],
+  })
+  assert.equal(large.config.max_tokens, 4096)
+
+  // 未传 max_tokens 时保持省略，不凭空注入
+  const omitted = toMmspRequest({
+    model: "gemini-4-hydrogen",
+    messages: [{ role: "user", content: "Say ok" }],
+  })
+  assert.equal(omitted.config.max_tokens, undefined)
+
+  // 非 Gemini 模型在显式开启 thinking_level 时同样抬升至 1024
+  const flashThinking = toMmspRequest({
+    model: "deepseek-flash",
+    reasoning_effort: "high",
+    max_tokens: 64,
+    messages: [{ role: "user", content: "Say ok" }],
+  })
+  assert.equal(flashThinking.config.max_tokens, 1024)
+
+  // 非思考模型且未开启 thinking_level 时原样保留小 max_tokens
+  const nonThinking = toMmspRequest({
+    model: "deepseek-search",
+    max_tokens: 64,
+    messages: [{ role: "user", content: "Say ok" }],
+  })
+  assert.equal(nonThinking.config.max_tokens, 64)
+})
+
 test("MmspTranslator 对 delta + done 去重并保留 fidelity 缓存供下一轮回放", async () => {
   const events = [
     { role: "assistant", event_type: "delta", content_items: [{ type: "thinking.delta", thinking: "Plan" }] },
