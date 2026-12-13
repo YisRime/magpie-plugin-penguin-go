@@ -18,8 +18,11 @@ import {
   unitsToAmount,
 } from "./lib/api.mjs"
 import { openPenguinBrowserLogin } from "./lib/browser.mjs"
+import { createUpstreamTransport } from "./lib/h2-transport.mjs"
 import { mmspResponseToOpenAI, toMmspRequest } from "./lib/mmsp.mjs"
 import { DEFAULT_INVITE_CODE, loginWithMailpool, parseInviteCode, silentOAuthRefresh } from "./lib/qying-auth.mjs"
+
+const defaultGlobalFetch = globalThis.fetch
 
 const PROVIDER = "penguin-go"
 const DEFAULT_SESSION_TTL_MS = 7 * 86400_000
@@ -63,7 +66,12 @@ function safeBase(raw, fallback) {
 export const PenguinGoPlugin = async (input = {}, options = {}) => {
   const origin = safeBase(options.origin, ORIGIN)
   const mmspBase = safeBase(options.mmspBase, `${origin}/api/v1`)
-  const client = createClient({ origin, mmspBase })
+  const explicitFetch = options.fetchImpl
+  const transport = createUpstreamTransport({
+    fetchImpl: (...args) => (explicitFetch ?? globalThis.fetch)(...args),
+    canUseH2: () => !explicitFetch && options.http2 !== false && globalThis.fetch === defaultGlobalFetch,
+  })
+  const client = createClient({ origin, mmspBase, fetchImpl: transport.fetch })
   const claims = new Map()
   const renewals = new Map()
   const save = (body) => input?.client?.auth?.set?.({ path: { id: PROVIDER }, body })
@@ -232,17 +240,29 @@ export const PenguinGoPlugin = async (input = {}, options = {}) => {
     const initialKey = keyOf(initial)
     if (!initialKey) return {}
 
+    transport.warm(mmspBase)
+
     return {
       baseURL: mmspBase,
       apiKey: initialKey,
       async fetch(target, init = {}) {
         const rawUrl = target instanceof Request ? target.url : String(target)
         const url = new URL(rawUrl, `${mmspBase}/`)
-        const request = target instanceof Request ? new Request(target, init) : new Request(url, init)
 
         // 只拦截发往 MMSP /chat/completions 的请求并转成 MMSP /stream；其他请求直通
         if (!/\/chat\/completions\/?$/i.test(url.pathname)) {
-          return fetch(request, { redirect: "manual" })
+          const passthroughReq = target instanceof Request && Object.keys(init).length === 0
+            ? target
+            : new Request(target instanceof Request ? target : url, init)
+          return transport.fetch(passthroughReq, { redirect: "manual" })
+        }
+
+        const isReq = target instanceof Request
+        const reqSignal = init.signal ?? (isReq ? target.signal : undefined)
+        if (reqSignal?.aborted) {
+          throw reqSignal.reason instanceof Error
+            ? reqSignal.reason
+            : new DOMException("The operation was aborted", "AbortError")
         }
 
         const auth = await getAuth()
@@ -255,8 +275,18 @@ export const PenguinGoPlugin = async (input = {}, options = {}) => {
         }
 
         let body
+        let reqHeaders
         try {
-          body = await request.clone().json()
+          if (!isReq && typeof init.body === "string") {
+            body = JSON.parse(init.body)
+            reqHeaders = init.headers
+          } else {
+            const request = isReq && Object.keys(init).length === 0
+              ? target
+              : new Request(isReq ? target : url, init)
+            body = await request.json()
+            reqHeaders = request.headers
+          }
         } catch {
           return Response.json(
             { error: { message: "请求体不是合法 JSON", type: "invalid_request_error" } },
@@ -274,7 +304,7 @@ export const PenguinGoPlugin = async (input = {}, options = {}) => {
 
         let mmspPayload
         try {
-          mmspPayload = toMmspRequest(body, model, { headers: request.headers })
+          mmspPayload = toMmspRequest(body, model, { headers: reqHeaders })
         } catch (error) {
           return Response.json(
             { error: { message: error?.message || "工具参数 Schema 不合法", type: "invalid_request_error" } },
@@ -285,7 +315,7 @@ export const PenguinGoPlugin = async (input = {}, options = {}) => {
 
         let upstream
         try {
-          upstream = await fetch(`${mmspBase}/stream`, {
+          upstream = await transport.fetch(`${mmspBase}/stream`, {
             method: "POST",
             headers: {
               authorization: `Bearer ${apiKey}`,
@@ -293,11 +323,11 @@ export const PenguinGoPlugin = async (input = {}, options = {}) => {
               accept: "text/event-stream",
             },
             body: JSON.stringify(mmspPayload),
-            signal: request.signal,
+            signal: reqSignal,
             redirect: "manual",
           })
         } catch (error) {
-          if (request.signal?.aborted || error?.name === "AbortError") throw error
+          if (reqSignal?.aborted || error?.name === "AbortError") throw error
           return Response.json(
             { error: { message: `连接 Penguin Go 失败：${error?.message || error}`, type: "upstream_error" } },
             { status: 502 },
@@ -334,7 +364,7 @@ export const PenguinGoPlugin = async (input = {}, options = {}) => {
           )
         }
 
-        return mmspResponseToOpenAI(upstream, { model, stream: wantsStream, signal: request.signal })
+        return mmspResponseToOpenAI(upstream, { model, stream: wantsStream, signal: reqSignal })
       },
     }
   }
