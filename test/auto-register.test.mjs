@@ -9,8 +9,9 @@ test("extractSixDigitCode 与 parseInviteCode 解析正确", () => {
   assert.equal(extractSixDigitCode("您的验证码是 482910，10分钟内有效"), "482910")
   assert.equal(extractSixDigitCode("Verification code:\n\n739201\n"), "739201")
   assert.equal(extractSixDigitCode("没有数字"), "")
-  assert.equal(parseInviteCode("https://go.penguin.ooo/?invite=MoFsN788c7wE"), "MoFsN788c7wE")
-  assert.equal(parseInviteCode("MoFsN788c7wE"), "MoFsN788c7wE")
+  assert.equal(DEFAULT_INVITE_CODE, "v7k1X6G2pOQ2")
+  assert.equal(parseInviteCode("https://go.penguin.ooo/?invite=v7k1X6G2pOQ2"), "v7k1X6G2pOQ2")
+  assert.equal(parseInviteCode("v7k1X6G2pOQ2"), "v7k1X6G2pOQ2")
 })
 
 test("createMailpoolClient 内置零依赖 mail.tm 与 shiroteam 建号收码（无本地依赖）", async () => {
@@ -197,69 +198,14 @@ test("loginWithMailpool 完整模拟 OAuth -> qying.site 邮箱收码 -> 回调 
   assert.equal(confirmedChoice, "github")
 })
 
-test("PenguinGoPlugin 第四种一键登录方式单账号一键建号契约校验", async () => {
-  const savedFetch = globalThis.fetch
-  globalThis.fetch = async (url) => {
-    const u = new URL(String(url))
-    if (u.pathname === "/api/me/shell") {
-      return Response.json({ campaignReward: { id: 1, rewardAmount: 5e12, confirmedAt: null } })
-    }
-    if (u.pathname === "/api/session") {
-      return Response.json({
-        user: { id: 101, email: "u1@euploading.com", username: "u1" },
-        csrfToken: "csrf-1",
-      })
-    }
-    if (u.pathname === "/api/me/campaign-reward/confirm") {
-      return Response.json({ claim: { id: 1, confirmedAt: "2026-12-11T07:00:00Z" } })
-    }
-    if (u.pathname === "/api/me/overview") {
-      return Response.json({ apiKeys: [{ id: 1, copyable: true }] })
-    }
-    if (u.pathname === "/api/keys/1/copy") {
-      return Response.json({ key: "ep_key_1" })
-    }
-    if (u.pathname === "/api/v1/models") {
-      return Response.json({ object: "list", data: [{ id: "gemini-4-hydrogen" }] })
-    }
-    return Response.json({ error: `unexpected ${url}` }, { status: 404 })
-  }
-
-  try {
-    const plugin = await PenguinGoPlugin({}, {
-      async loginWithMailpoolImpl() {
-        return {
-          cookie: "relay_session=sess1",
-          authCookie: "qy_sid=qy1",
-          expiresAt: Date.now() + 7 * 86400_000,
-          email: "u1@euploading.com",
-          mailSource: "mail.tm",
-          inviteCode: DEFAULT_INVITE_CODE,
-        }
-      },
-    })
-
-    assert.equal(plugin.auth.methods.length, 4)
-    const m4 = plugin.auth.methods[3]
-    assert.equal(m4.type, "oauth")
-    assert.equal(m4.localOnly, true)
-    assert.equal(m4.browserMode, "none")
-    assert.equal(m4.prompts, undefined)
-
-    const authStart = await m4.authorize()
-    assert.equal(authStart.method, "auto")
-    assert.equal(authStart.opened, true)
-    assert.equal(typeof authStart.callback, "function")
-
-    const primary = await authStart.callback()
-    assert.equal(primary.type, "success")
-    assert.equal(primary.uid, "101")
-    assert.equal(primary.key, "ep_key_1")
-    assert.equal(primary.metadata.inviteCode, DEFAULT_INVITE_CODE)
-    assert.equal(primary.metadata.registeredEmail, "u1@euploading.com")
-  } finally {
-    globalThis.fetch = savedFetch
-  }
+test("PenguinGoPlugin 已屏蔽临时邮箱登录渠道，仅保留三种登录方式", async () => {
+  const plugin = await PenguinGoPlugin({})
+  assert.equal(plugin.auth.methods.length, 3)
+  const labels = plugin.auth.methods.map((m) => m.label)
+  assert.ok(labels.some((l) => /浏览器登录/.test(l)))
+  assert.ok(labels.some((l) => /网页 Cookie/.test(l)))
+  assert.ok(labels.some((l) => /API Key/.test(l)))
+  assert.equal(labels.some((l) => /临时邮箱|邮箱池/.test(l)), false)
 })
 
 test("silentOAuthRefresh 与 auth.refresh / usage 401 自动续期", async () => {

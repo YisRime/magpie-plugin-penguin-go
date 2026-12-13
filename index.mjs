@@ -272,7 +272,15 @@ export const PenguinGoPlugin = async (input = {}, options = {}) => {
           )
         }
 
-        const mmspPayload = toMmspRequest(body, model)
+        let mmspPayload
+        try {
+          mmspPayload = toMmspRequest(body, model, { headers: request.headers })
+        } catch (error) {
+          return Response.json(
+            { error: { message: error?.message || "工具参数 Schema 不合法", type: "invalid_request_error" } },
+            { status: 400 },
+          )
+        }
         const wantsStream = body.stream !== false
 
         let upstream
@@ -289,7 +297,7 @@ export const PenguinGoPlugin = async (input = {}, options = {}) => {
             redirect: "manual",
           })
         } catch (error) {
-          if (error?.name === "AbortError") throw error
+          if (request.signal?.aborted || error?.name === "AbortError") throw error
           return Response.json(
             { error: { message: `连接 Penguin Go 失败：${error?.message || error}`, type: "upstream_error" } },
             { status: 502 },
@@ -300,17 +308,33 @@ export const PenguinGoPlugin = async (input = {}, options = {}) => {
           const text = await upstream.text().catch(() => "")
           let parsed = null
           try { parsed = JSON.parse(text) } catch {}
-          const message = parsed?.error?.message ?? parsed?.message ?? (text.slice(0, 500) || upstream.statusText)
+          if (!parsed && text) {
+            const dataLine = text.split(/\r?\n/).find((l) => l.startsWith("data:"))
+            if (dataLine) {
+              try { parsed = JSON.parse(dataLine.slice(5).trim()) } catch {}
+            }
+          }
+          const rawErr = parsed?.error
+          const errObj = rawErr && typeof rawErr === "object" ? rawErr : null
+          const message = typeof rawErr === "string"
+            ? rawErr
+            : errObj?.message ?? parsed?.message ?? (text.slice(0, 500) || upstream.statusText || `Penguin Go HTTP ${upstream.status}`)
+          const type = errObj?.type ?? parsed?.type ?? "upstream_error"
+          const code = errObj?.code ?? parsed?.code ?? null
+          const rawStatus = Number(errObj?.status ?? errObj?.status_code ?? errObj?.statusCode ?? parsed?.status)
+          const status = upstream.status >= 400 && upstream.status <= 599
+            ? upstream.status
+            : (Number.isInteger(rawStatus) && rawStatus >= 400 && rawStatus <= 599 ? rawStatus : 502)
           const headers = new Headers()
           const retryAfter = upstream.headers.get("retry-after")
           if (retryAfter) headers.set("retry-after", retryAfter)
           return Response.json(
-            { error: { message, type: parsed?.error?.type ?? "upstream_error", code: parsed?.error?.code ?? null } },
-            { status: upstream.status, headers },
+            { error: { message, type, code, status } },
+            { status, headers },
           )
         }
 
-        return mmspResponseToOpenAI(upstream, { model, stream: wantsStream })
+        return mmspResponseToOpenAI(upstream, { model, stream: wantsStream, signal: request.signal })
       },
     }
   }
@@ -354,18 +378,24 @@ export const PenguinGoPlugin = async (input = {}, options = {}) => {
           : "今日尚未签到"
         : "状态未知"
 
+      const generalVal = Math.max(0, Number(general.toFixed(4)))
+      const googleVal = Math.max(0, Number(google.toFixed(4)))
+      const googleOnlyAvailable = generalVal <= 0 && googleVal > 0
+
       const windows = [
         {
           name: "通用余额",
-          balance: Number(general.toFixed(4)),
+          balance: generalVal,
           unit: unitCode,
+          // 仅有 Google 专用额度时将归零的通用余额设为 aside，避免 Agent2API 误判整号无额度而拦截 gemini 模型
+          ...(googleOnlyAvailable ? { aside: true } : {}),
           display: `${formatMoney(general, currency)}（通用）`,
         },
         {
           name: "Google 额度",
-          balance: Number(google.toFixed(4)),
+          balance: googleVal,
           unit: unitCode,
-          aside: true,
+          ...(googleVal > 0 ? { model: "gemini-" } : { aside: true }),
           display: `${formatMoney(google, currency)}（Google 专用）`,
         },
         {
@@ -545,46 +575,6 @@ export const PenguinGoPlugin = async (input = {}, options = {}) => {
               }
             } catch (error) {
               return { type: "failed", error: error?.message || "API Key 验证失败" }
-            }
-          },
-        },
-        {
-          type: "oauth",
-          localOnly: true,
-          browserMode: "none",
-          label: "Penguin Go 临时邮箱一键建号登录（自动领 5 元额度）",
-          async authorize(_values, { signal } = {}) {
-            return {
-              url: "",
-              method: "auto",
-              opened: true,
-              instructions: "正在自动创建临时邮箱、收取验证码并领取 5 元通用余额，请稍候…",
-              async callback(_code, { signal: callbackSignal } = {}) {
-                const activeSignal = callbackSignal ?? signal
-                try {
-                  const result = await runMailpoolLogin({
-                    origin,
-                    inviteCode: options.inviteCode ?? DEFAULT_INVITE_CODE,
-                    preferredSources: options.mailSources ?? ["mail.tm", "shiroteam"],
-                    signal: activeSignal,
-                  })
-                  return await signInWithCookie(result.cookie, "", activeSignal, {
-                    claimCampaign: true,
-                    authCookie: result.authCookie,
-                    expiresAt: result.expiresAt,
-                    existingEmail: result.email,
-                    mailSource: result.mailSource,
-                    extraMetadata: {
-                      registeredEmail: result.email,
-                      mailSource: result.mailSource,
-                      ...(result.mailHandle ? { mailHandle: result.mailHandle } : {}),
-                      ...(result.inviteCode ? { inviteCode: result.inviteCode } : {}),
-                    },
-                  })
-                } catch (error) {
-                  return { type: "failed", error: error?.message || "邮箱池一键建号登录失败" }
-                }
-              },
             }
           },
         },
