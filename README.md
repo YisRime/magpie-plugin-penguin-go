@@ -26,6 +26,49 @@ Agent2API / Magpie 的 **Penguin Go**（`https://go.penguin.ooo`）独立脚本�
 
 > 如果是整包文件夹（或对方解压了 `.zip`），同样填入 `file:<解压后的文件夹路径>`（目录内需有 `package.json`）即可。
 
+## 自动发布到 npm
+
+仓库的 `.github/workflows/publish.yml` 会在推送 `v版本号` 标签时自动发布。
+使用 GitHub Actions OIDC / npm Trusted Publishing，无需配置 `NPM_TOKEN`。
+
+### 首次设置
+
+1. 打开 [npm 包设置](https://www.npmjs.com/package/magpie-plugin-penguin-go/access)，
+   在 **Trusted Publisher** 中添加 **GitHub Actions**，填写：
+
+   | 字段 | 值 |
+   | --- | --- |
+   | Organization or user | `YisRime` |
+   | Repository | `magpie-plugin-penguin-go` |
+   | Workflow filename | `publish.yml` |
+   | Environment name | 留空 |
+   | Allowed actions | 启用 **Allow npm publish** |
+
+   工作流文件名只填 `publish.yml`。启用直接发布权限后，每次发版无需再批准暂存包。
+2. 如果 GitHub 仓库的 **Actions** 页面提示 fork 的工作流未启用，先启用工作流。
+3. 新建 Trusted Publisher 后，需在 **2 天内完成首次成功发布**以验证授权；
+   如果未验证便过期，需删除该授权并重新创建。
+
+### 发布新版本
+
+在 `main` 分支提交完代码、确认工作区干净后，运行：
+
+```bash
+npm run release:patch
+```
+
+该命令会递增补丁版本、生成版本提交和 `v版本号` 标签，并将提交与标签推送到 GitHub。
+例如当前版本为 `0.1.10` 时，将生成 `v0.1.11`，触发自动发布。
+如需升级次版本或主版本，可以分别使用 `npm version minor` 或 `npm version major`，
+再执行 `git push origin main --follow-tags`。
+
+工作流会确认标签与 `package.json` 的版本一致、提交属于 `main` 的历史，
+检查 JavaScript 语法并预览打包内容，然后向 npm 发布公开包。
+同一版本只能发布一次，请每次使用新版本和新标签。
+
+也可以在 GitHub **Actions → Publish to npm → Run workflow** 手动运行预检。
+手动运行只检查配置和打包，不会发布到 npm。
+
 ## 本地测试
 
 ```bash

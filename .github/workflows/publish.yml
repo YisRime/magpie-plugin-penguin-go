@@ -1,0 +1,98 @@
+---
+name: Publish to npm
+
+'on':
+  push:
+    tags:
+      - 'v[0-9]*'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: npm-publish-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.repository == 'YisRime/magpie-plugin-penguin-go'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803  # v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38  # v6
+        with:
+          node-version: '24'
+          registry-url: 'https://registry.npmjs.org'
+          package-manager-cache: false
+
+      - name: Verify npm trusted publishing support
+        run: |
+          node --input-type=module <<'NODE'
+          import { execFileSync } from 'node:child_process';
+
+          const version = execFileSync('npm', ['--version'], {
+            encoding: 'utf8',
+          }).trim();
+          const [major, minor, patch] = version.split('.').map(Number);
+          const supported = major > 11 ||
+            (major === 11 && (minor > 5 || (minor === 5 && patch >= 1)));
+          if (!supported) {
+            throw new Error(
+              `npm ${version} is too old for Trusted Publishing ` +
+                '(requires >= 11.5.1)'
+            );
+          }
+          console.log(`npm ${version} supports Trusted Publishing`);
+          NODE
+
+      - name: Validate release metadata
+        env:
+          RELEASE_EVENT: ${{ github.event_name }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          node --input-type=module <<'NODE'
+          import assert from 'node:assert/strict';
+          import { readFileSync } from 'node:fs';
+
+          const pkg = JSON.parse(readFileSync('package.json', 'utf8'));
+          assert.equal(pkg.name, 'magpie-plugin-penguin-go');
+          assert.match(
+            pkg.version,
+            /^\d+\.\d+\.\d+$/,
+            'Release a stable version'
+          );
+          if (process.env.RELEASE_EVENT === 'push') {
+            assert.equal(
+              process.env.RELEASE_TAG,
+              `v${pkg.version}`,
+              'Tag must match package.json version'
+            );
+          }
+          console.log(`Validated ${pkg.name}@${pkg.version}`);
+          NODE
+          git merge-base --is-ancestor HEAD origin/main
+
+      - name: Check JavaScript syntax
+        run: |
+          for file in index.mjs lib/*.mjs; do
+            node --check "$file"
+          done
+
+      - name: Preview package contents
+        run: npm pack --dry-run
+
+      - name: Publish to npm with OIDC
+        if: github.event_name == 'push'
+        run: npm publish --access public

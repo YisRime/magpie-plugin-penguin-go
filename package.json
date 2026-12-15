@@ -37,7 +37,8 @@
     "url": "https://github.com/YisRime/magpie-plugin-penguin-go/issues"
   },
   "scripts": {
-    "test": "node --test"
+    "test": "node --test",
+    "release:patch": "npm version patch && git push origin main --follow-tags"
   },
   "license": "MIT",
   "engines": {
