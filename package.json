@@ -20,17 +20,21 @@
     "magpie-plugin",
     "opencode",
     "opencode-plugin",
+    "plugin",
+    "provider",
+    "auth",
+    "agent2api",
     "penguin-go",
     "mmsp",
     "checkin"
   ],
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/codeXz001/magpie-plugin-penguin-go.git"
+    "url": "git+https://github.com/YisRime/magpie-plugin-penguin-go.git"
   },
-  "homepage": "https://github.com/codeXz001/magpie-plugin-penguin-go#readme",
+  "homepage": "https://github.com/YisRime/magpie-plugin-penguin-go#readme",
   "bugs": {
-    "url": "https://github.com/codeXz001/magpie-plugin-penguin-go/issues"
+    "url": "https://github.com/YisRime/magpie-plugin-penguin-go/issues"
   },
   "scripts": {
     "test": "node --test"
@@ -41,6 +45,7 @@
   },
   "magpie": {
     "name": "Penguin Go",
+    "icon": "https://raw.githubusercontent.com/YisRime/magpie-plugin-penguin-go/main/icon.svg",
     "summary": {
       "zh": "接入 Penguin Go（MMSP 协议转 OpenAI 兼容流），支持浏览器一键登录、Cookie 导入或 API Key 登录，支持余额/Google 额度展示与每日签到。",
       "en": "Penguin Go provider via MMSP-to-OpenAI translation, supporting browser login, cookie import, API key sign-in, balance/Google credit reporting, and daily check-in."

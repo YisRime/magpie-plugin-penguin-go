@@ -7,7 +7,6 @@ import { createHash } from "node:crypto"
 import { readFileSync } from "node:fs"
 import {
   ORIGIN,
-  MMSP_BASE,
   PenguinError,
   buildSeedModels,
   createClient,
@@ -20,7 +19,7 @@ import {
 import { openPenguinBrowserLogin } from "./lib/browser.mjs"
 import { createUpstreamTransport } from "./lib/h2-transport.mjs"
 import { mmspResponseToOpenAI, toMmspRequest } from "./lib/mmsp.mjs"
-import { DEFAULT_INVITE_CODE, loginWithMailpool, parseInviteCode, silentOAuthRefresh } from "./lib/qying-auth.mjs"
+import { loginWithMailpool, parseInviteCode, silentOAuthRefresh } from "./lib/qying-auth.mjs"
 
 const defaultGlobalFetch = globalThis.fetch
 
@@ -112,7 +111,7 @@ export const PenguinGoPlugin = async (input = {}, options = {}) => {
       if (!nextCookie && registeredEmail) {
         const relogin = await runMailpoolLogin({
           origin,
-          inviteCode: options.inviteCode ?? DEFAULT_INVITE_CODE,
+          inviteCode: options.inviteCode,
           existingEmail: registeredEmail,
           existingMailSource: mailSource,
           existingMailHandle: mailHandle,
@@ -352,9 +351,12 @@ export const PenguinGoPlugin = async (input = {}, options = {}) => {
           const type = errObj?.type ?? parsed?.type ?? "upstream_error"
           const code = errObj?.code ?? parsed?.code ?? null
           const rawStatus = Number(errObj?.status ?? errObj?.status_code ?? errObj?.statusCode ?? parsed?.status)
-          const status = upstream.status >= 400 && upstream.status <= 599
-            ? upstream.status
-            : (Number.isInteger(rawStatus) && rawStatus >= 400 && rawStatus <= 599 ? rawStatus : 502)
+          let status = 502
+          if (upstream.status >= 400 && upstream.status <= 599) {
+            status = upstream.status
+          } else if (Number.isInteger(rawStatus) && rawStatus >= 400 && rawStatus <= 599) {
+            status = rawStatus
+          }
           const headers = new Headers()
           const retryAfter = upstream.headers.get("retry-after")
           if (retryAfter) headers.set("retry-after", retryAfter)
@@ -402,11 +404,14 @@ export const PenguinGoPlugin = async (input = {}, options = {}) => {
       const total = general + google
 
       const checkinInfo = sh?.dailyCheckin
-      const checkinDisplay = checkinInfo
-        ? checkinInfo.claimedToday
-          ? `今日已签到 (${checkinInfo.date || ""})`.trim()
-          : "今日尚未签到"
-        : "状态未知"
+      let checkinDisplay = "状态未知"
+      if (checkinInfo) {
+        if (checkinInfo.claimedToday) {
+          checkinDisplay = `今日已签到 (${checkinInfo.date || ""})`.trim()
+        } else {
+          checkinDisplay = "今日尚未签到"
+        }
+      }
 
       const generalVal = Math.max(0, Number(general.toFixed(4)))
       const googleVal = Math.max(0, Number(google.toFixed(4)))
@@ -529,13 +534,13 @@ export const PenguinGoPlugin = async (input = {}, options = {}) => {
           type: "oauth",
           label: "Penguin Go 浏览器登录（推荐，支持余额与每日签到）",
           async authorize(_values, { signal } = {}) {
-            const invite = parseInviteCode(options.inviteCode ?? DEFAULT_INVITE_CODE)
+            const invite = parseInviteCode(options.inviteCode)
             const browser = await openPenguinBrowserLogin(origin, { signal, inviteCode: invite })
             return {
               url: "",
               method: "auto",
               opened: true,
-              instructions: "请在弹出的独立 Chrome / Edge 窗口中完成 Penguin Go 登录，登录成功后会自动回填密钥并关闭窗口。",
+              instructions: "请在自动启动的独立浏览器窗口中完成 Penguin Go 登录，登录成功后会自动回填密钥并关闭窗口。",
               async callback(_code, { signal: callbackSignal } = {}) {
                 try {
                   const result = await browser.waitForSession(300000, callbackSignal ?? signal)

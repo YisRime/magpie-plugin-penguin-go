@@ -1,7 +1,7 @@
 import test from "node:test"
 import assert from "node:assert/strict"
 import { createMailpoolClient, extractSixDigitCode } from "../lib/mailpool.mjs"
-import { CookieJar, DEFAULT_INVITE_CODE, loginWithMailpool, parseInviteCode, silentOAuthRefresh } from "../lib/qying-auth.mjs"
+import { CookieJar, loginWithMailpool, parseInviteCode, silentOAuthRefresh } from "../lib/qying-auth.mjs"
 import { createClient } from "../lib/api.mjs"
 import { PenguinGoPlugin } from "../index.mjs"
 
@@ -9,9 +9,9 @@ test("extractSixDigitCode 与 parseInviteCode 解析正确", () => {
   assert.equal(extractSixDigitCode("您的验证码是 482910，10分钟内有效"), "482910")
   assert.equal(extractSixDigitCode("Verification code:\n\n739201\n"), "739201")
   assert.equal(extractSixDigitCode("没有数字"), "")
-  assert.equal(DEFAULT_INVITE_CODE, "v7k1X6G2pOQ2")
-  assert.equal(parseInviteCode("https://go.penguin.ooo/?invite=v7k1X6G2pOQ2"), "v7k1X6G2pOQ2")
-  assert.equal(parseInviteCode("v7k1X6G2pOQ2"), "v7k1X6G2pOQ2")
+  assert.equal(parseInviteCode(), "")
+  assert.equal(parseInviteCode("https://go.penguin.ooo/?invite=test-invite"), "test-invite")
+  assert.equal(parseInviteCode("test-invite"), "test-invite")
 })
 
 test("createMailpoolClient 内置零依赖 mail.tm 与 shiroteam 建号收码（无本地依赖）", async () => {
@@ -101,7 +101,7 @@ test("loginWithMailpool 完整模拟 OAuth -> qying.site 邮箱收码 -> 回调 
   const fakeFetch = async (url, init = {}) => {
     const u = new URL(String(url))
     if (u.origin === "https://go.penguin.ooo" && u.pathname === "/api/auth/oauth/login") {
-      assert.equal(u.searchParams.get("invite"), DEFAULT_INVITE_CODE)
+      assert.equal(u.searchParams.has("invite"), false)
       assert.equal(u.searchParams.get("return_to"), "/")
       const h = new Headers({
         location: "https://qying.site/oauth/authorize?client_id=ema-powerbank&state=st_xyz",
@@ -188,6 +188,7 @@ test("loginWithMailpool 完整模拟 OAuth -> qying.site 邮箱收码 -> 回调 
   }
 
   const res = await loginWithMailpool({ fetchImpl: fakeFetch, mailpool: fakeMailpool })
+  assert.equal(Object.hasOwn(res, "inviteCode"), false)
   assert.match(res.cookie, /relay_session=pg_sess_999/)
   assert.equal(res.email, "newuser@euploading.com")
   assert.equal(noted, "newuser@euploading.com:penguin-go")
